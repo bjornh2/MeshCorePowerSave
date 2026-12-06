@@ -902,6 +902,9 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
       _serial(NULL), telemetry(MAX_PACKET_PAYLOAD - 4), _store(&store), _listener(NULL), _iter(0) {
   _iter_started = false;
   _cli_rescue = false;
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  _ota_requested = false;
+#endif
   cli_command[0] = 0;
   offline_queue_len = 0;
   app_target_ver = 0;
@@ -2134,6 +2137,14 @@ bool MyMesh::handleCommand(const char* command, uint32_t sender_timestamp, char*
     board.powerOff(); // doesn't return
     return true;
   }
+
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  if (strcmp(command, "start ota") == 0) {
+    requestOTA();
+    strcpy(reply, "OK - OTA starting (AP: MeshCore-OTA, http://192.168.4.1/update)");
+    return true;
+  }
+#endif
 
   if (memcmp(command, "set name ", 9) == 0) {
     if (AdvertDataParser::isValidName(&command[9])) {

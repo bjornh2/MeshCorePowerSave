@@ -111,6 +111,7 @@ public:
   // BaseSerialInterface methods
   void enable() override;
   void disable() override;
+  void deinit();
   bool isEnabled() const override { return _isEnabled; }
 
   bool isConnected() const override;

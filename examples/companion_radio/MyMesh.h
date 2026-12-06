@@ -218,6 +218,13 @@ public:
   // To check if there is pending work
   bool hasPendingWork() const;
 
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  void requestOTA() { _ota_requested = true; }
+  bool isOTARequested() const { return _ota_requested; }
+  void clearOTARequest() { _ota_requested = false; }
+  void flushContactsBeforeReboot() { if (dirty_contacts_expiry) { saveContacts(); } }
+#endif
+
 private:
   void writeOKFrame();
   void writeErrFrame(uint8_t err_code);
@@ -257,6 +264,9 @@ private:
   uint32_t _active_ble_pin;
   bool _iter_started;
   bool _cli_rescue;
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  bool _ota_requested;
+#endif
   bool send_unscoped;   // force un-scoped flood (instead of using send_scope)
   char cli_command[80];
   char reply_buf[166];

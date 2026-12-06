@@ -5,6 +5,15 @@
 // PowerSaving variant
 #include "helpers/PowerSaving.h"
 
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  #include <WiFi.h>
+  #include <WebServer.h>
+  #include <Update.h>
+  #ifndef OTA_TIMEOUT_SECS
+    #define OTA_TIMEOUT_SECS 120
+  #endif
+#endif
+
 // Believe it or not, this std C function is busted on some platforms!
 static uint32_t _atoi(const char* sp) {
   uint32_t n = 0;
@@ -310,7 +319,206 @@ void setup() {
   #define POWERSAVING_FIRSTSLEEP_SECS 120  // Do not sleep in first 120s since boot so user has time to use CLI / connect BLE
 #endif
 
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+enum CompanionOTAState { OTA_IDLE, OTA_PENDING, OTA_ACTIVE };
+static CompanionOTAState ota_state = OTA_IDLE;
+static unsigned long ota_pending_since = 0;
+static unsigned long ota_started_at = 0;
+static unsigned long ota_last_ui_update = 0;
+static char ota_url[48] = {0};
+static char ota_short_url[36] = {0};
+static WebServer* ota_server = nullptr;
+static bool ota_uploading = false;
+static bool ota_reboot_pending = false;
+static unsigned long ota_reboot_at = 0;
+static size_t ota_bytes_written = 0;
+
+static const char OTA_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>MeshCore OTA</title></head><body style="font-family:sans-serif;max-width:420px;margin:2rem auto;padding:0 1rem"><h2>MeshCore OTA Update</h2><form id="f"><input type="file" id="bin" accept=".bin" required><br><br><button type="submit">Upload Firmware</button></form><br><progress id="p" value="0" max="100" style="width:100%;display:none"></progress><p id="s"></p><script>document.getElementById("f").onsubmit=function(e){e.preventDefault();var f=document.getElementById("bin").files[0];if(!f)return;var x=new XMLHttpRequest(),p=document.getElementById("p"),s=document.getElementById("s");p.style.display="block";x.upload.onprogress=function(e){if(e.lengthComputable){var pct=Math.round(e.loaded*100/e.total);p.value=pct;s.textContent="Uploading: "+pct+"%";}};x.onload=function(){s.textContent=x.responseText;};x.onerror=function(){s.textContent="Upload failed";};var fd=new FormData();fd.append("update",f);x.open("POST","/update");x.send(fd);};</script></body></html>)rawliteral";
+
+static void renderOTAStatus(const char* title, const char* line1, const char* line2 = nullptr, const char* line3 = nullptr, const char* line4 = nullptr) {
+#ifdef DISPLAY_CLASS
+  if (!display.isOn()) {
+    display.turnOn();
+  }
+  display.startFrame();
+  display.setTextSize(1);
+  display.setColor(UIColor::title_txt);
+  display.drawTextCentered(display.width() / 2, 0, title);
+  display.drawRect(0, 11, display.width(), 1);
+  display.setColor(UIColor::primary_txt);
+  if (line1) display.drawTextCentered(display.width() / 2, 15, line1);
+  if (line2) display.drawTextCentered(display.width() / 2, 27, line2);
+  if (line3) display.drawTextCentered(display.width() / 2, 40, line3);
+  if (line4) display.drawTextCentered(display.width() / 2, 53, line4);
+  display.endFrame();
+#endif
+}
+
+static void beginCompanionOTA() {
+  the_mesh.flushContactsBeforeReboot();
+  board.setInhibitSleep(true);
+  PowerSaving::disableCompanionPowerSaving();
+
+  renderOTAStatus("OTA Update", "Stopping BLE...", "Please wait");
+
+#if defined(BLE_PIN_CODE)
+  interface_manager.removeInterface(&bluetooth_interface);
+  bluetooth_interface.deinit();
+  delay(200);
+#endif
+
+  renderOTAStatus("OTA Update", "Starting WiFi...", "AP: MeshCore-OTA");
+
+  WiFi.mode(WIFI_AP);
+  WiFi.setSleep(false);
+  if (!WiFi.softAP("MeshCore-OTA", NULL)) {
+    Serial.println("OTA start failed: WiFi AP error");
+    renderOTAStatus("OTA Failed", "WiFi AP error", "Rebooting...");
+    Serial.flush();
+    delay(2500);
+    board.reboot();
+  }
+
+  ota_server = new WebServer(80);
+  ota_server->on("/", HTTP_GET, []() {
+    ota_server->sendHeader("Location", "/update", true);
+    ota_server->send(302, "text/plain", "");
+  });
+  ota_server->on("/update", HTTP_GET, []() {
+    ota_server->send_P(200, "text/html", OTA_HTML);
+  });
+  ota_server->on(
+    "/update", HTTP_POST,
+    []() {
+      bool ok = !Update.hasError() && ota_bytes_written > 0;
+      ota_server->sendHeader("Connection", "close");
+      ota_server->send(ok ? 200 : 500, "text/plain", ok ? "OK - Rebooting..." : "Update failed");
+      if (ok) {
+        renderOTAStatus("OTA Complete!", "Firmware updated", "Rebooting...");
+        ota_reboot_pending = true;
+        ota_reboot_at = millis() + 1000;
+      }
+    },
+    []() {
+      HTTPUpload& upload = ota_server->upload();
+      if (upload.status == UPLOAD_FILE_START) {
+        ota_uploading = true;
+        ota_bytes_written = 0;
+        ota_last_ui_update = 0;
+        Serial.printf("OTA Update Start: %s\n", upload.filename.c_str());
+        if (!Update.begin(UPDATE_SIZE_UNKNOWN, U_FLASH)) {
+          Update.printError(Serial);
+          ota_uploading = false;
+        }
+      } else if (upload.status == UPLOAD_FILE_WRITE) {
+        if (Update.isRunning()) {
+          if (Update.write(upload.buf, upload.currentSize) != upload.currentSize) {
+            Update.printError(Serial);
+            ota_uploading = false;
+          } else {
+            ota_bytes_written += upload.currentSize;
+          }
+        }
+      } else if (upload.status == UPLOAD_FILE_END) {
+        if (Update.isRunning()) {
+          if (Update.end(true)) {
+            Serial.printf("OTA Update Success: %u bytes\n", (unsigned int)upload.totalSize);
+            ota_bytes_written = upload.totalSize;
+          } else {
+            Update.printError(Serial);
+          }
+        }
+        ota_uploading = false;
+      } else if (upload.status == UPLOAD_FILE_ABORTED) {
+        Update.abort();
+        ota_uploading = false;
+        Serial.println("OTA Update Aborted");
+      }
+    }
+  );
+  ota_server->begin();
+
+  String ap_ip = WiFi.softAPIP().toString();
+  snprintf(ota_url, sizeof(ota_url), "http://%s/update", ap_ip.c_str());
+  snprintf(ota_short_url, sizeof(ota_short_url), "%s/update", ap_ip.c_str());
+  Serial.printf("WiFi OTA Ready: %s (timeout %ds)\n", ota_url, OTA_TIMEOUT_SECS);
+
+  ota_started_at = millis();
+  ota_last_ui_update = 0;
+  ota_state = OTA_ACTIVE;
+}
+#endif
+
 void loop() {
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+  if (ota_state == OTA_IDLE && the_mesh.isOTARequested()) {
+    the_mesh.clearOTARequest();
+    ota_state = OTA_PENDING;
+    ota_pending_since = millis();
+    board.setInhibitSleep(true);
+  }
+  if (ota_state == OTA_PENDING) {
+    unsigned long wait_ms = 150;
+  #if defined(BLE_PIN_CODE)
+    if (bluetooth_interface.isConnected()) {
+      wait_ms = 600;
+    }
+  #endif
+    if ((millis() - ota_pending_since) >= wait_ms) {
+      beginCompanionOTA();
+      return;
+    }
+  }
+  if (ota_state == OTA_ACTIVE) {
+    if (ota_server) {
+      ota_server->handleClient();
+    }
+    if (ota_reboot_pending) {
+      if ((int32_t)(millis() - ota_reboot_at) >= 0) {
+        Serial.flush();
+        board.reboot();
+      }
+      delay(5);
+      return;
+    }
+
+    bool uploading = ota_uploading || Update.isRunning();
+    unsigned long now = millis();
+    unsigned long elapsed = now - ota_started_at;
+    const unsigned long timeout_ms = (unsigned long)OTA_TIMEOUT_SECS * 1000UL;
+
+    if (!uploading && elapsed >= timeout_ms) {
+      Serial.println("OTA timeout, rebooting...");
+      renderOTAStatus("OTA Timeout", "No update started", "Rebooting...");
+      Serial.flush();
+      delay(1500);
+      board.reboot();
+    }
+
+    if (ota_last_ui_update == 0 || (now - ota_last_ui_update) >= 1000) {
+      ota_last_ui_update = now;
+      const char* url_line = ota_short_url;
+    #ifdef DISPLAY_CLASS
+      if (display.getTextWidth(ota_url) <= display.width()) {
+        url_line = ota_url;
+      }
+    #endif
+      if (uploading) {
+        char prog_buf[24];
+        snprintf(prog_buf, sizeof(prog_buf), "Written: %u KB", (unsigned int)(ota_bytes_written / 1024));
+        renderOTAStatus("WiFi OTA", "AP: MeshCore-OTA", url_line, "Status: Uploading", prog_buf);
+      } else {
+        unsigned long rem = (elapsed < timeout_ms) ? ((timeout_ms - elapsed + 999UL) / 1000UL) : 0;
+        char timeout_buf[24];
+        snprintf(timeout_buf, sizeof(timeout_buf), "Timeout: %lus", rem);
+        renderOTAStatus("WiFi OTA Ready", "AP: MeshCore-OTA", url_line, "Status: WiFi Ready", timeout_buf);
+      }
+    }
+    delay(5);
+    return;
+  }
+#endif
+
   the_mesh.loop();
   interface_manager.loop();
   sensors.loop();
@@ -323,7 +531,11 @@ void loop() {
   external_watchdog.loop();
 #endif
 
-  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()) {
+  if (the_mesh.getNodePrefs()->powersaving_enabled && !the_mesh.hasPendingWork()
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+      && ota_state == OTA_IDLE
+#endif
+  ) {
 #if defined(NRF52_PLATFORM)
     board.sleep(0); // nrf ignores seconds param, sleeps whenever possible
 #elif defined(ESP32_PLATFORM)

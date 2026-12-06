@@ -102,6 +102,9 @@ class HomeScreen : public UIScreen {
 #if UI_DISCOVER_SCREEN
     DISCOVERY,
 #endif
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+    OTA,
+#endif
 #ifndef UI_NO_HIBERNATE
     SHUTDOWN,
 #endif
@@ -576,6 +579,15 @@ public:
         display.drawTextCentered(display.width() / 2, y, "discover: " PRESS_LABEL);
       }
 #endif
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+    } else if (_page == HomePage::OTA) {
+      display.setColor(UIColor::primary_txt);
+      display.setTextSize(1);
+      display.drawTextCentered(display.width() / 2, 22, "WiFi OTA Update");
+      display.setColor(UIColor::secondary_txt);
+      display.drawTextCentered(display.width() / 2, 36, "AP: MeshCore-OTA");
+      display.drawTextCentered(display.width() / 2, 64 - 11, "start: " PRESS_LABEL);
+#endif
 #ifndef UI_NO_HIBERNATE
     } else if (_page == HomePage::SHUTDOWN) {
       display.setColor(UIColor::corp_blue);
@@ -649,6 +661,13 @@ public:
     }
     if (c == KEY_SELECT && _page == HomePage::DISCOVERY) {
       discovery_disp_names = !discovery_disp_names;
+      return true;
+    }
+#endif
+#if defined(ESP32_PLATFORM) && defined(ENABLE_COMPANION_WIFI_OTA)
+    if (c == KEY_ENTER && _page == HomePage::OTA) {
+      the_mesh.requestOTA();
+      _task->showAlert("Starting OTA...", 2000);
       return true;
     }
 #endif

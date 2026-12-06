@@ -305,6 +305,23 @@ void SerialBLEInterface::disable() {
   esp_sleep_pd_config(ESP_PD_DOMAIN_XTAL, ESP_PD_OPTION_AUTO);
 }
 
+void SerialBLEInterface::deinit() {
+  if (pServer == NULL) return;
+  if (_isEnabled) {
+    disable();
+  }
+  delay(100);
+  BLEDevice::deinit(true);
+  pServer = NULL;
+  pService = NULL;
+  pTxCharacteristic = NULL;
+  _isEnabled = false;
+  _serviceStarted = false;
+  deviceConnected = false;
+  oldDeviceConnected = false;
+  adv_restart_time = 0;
+}
+
 size_t SerialBLEInterface::writeFrame(const uint8_t src[], size_t len) {
   if (len > MAX_FRAME_SIZE) {
     BLE_DEBUG_PRINTLN("writeFrame(), frame too big, len=%d", len);
