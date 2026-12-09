@@ -104,7 +104,7 @@ RV - MeshCore Sensor with powersave -> `(10mA * 5V) = 0.05W * 24h * 30 days = 36
 1. Briefly flushes any pending BLE CLI reply, saves dirty contacts, disables `PowerSaving` / light sleep, and unloads BLE (`bluetooth_interface.deinit()` / `BLEDevice::deinit(true)`).
 2. Starts an open (no password) `MeshCore-OTA` Wi-Fi SoftAP and lightweight built-in `WebServer` + `Update.h` uploader at `http://192.168.4.1/update` (`/` redirects to `/update`).
 3. Updates the OLED through `Stopping BLE...` → `Starting WiFi...` → `WiFi OTA Ready` (showing `AP: MeshCore-OTA`, `192.168.4.1/update`, `Status: WiFi Ready`, and live `Timeout: XXs` countdown) → `Status: Uploading` (showing KB written) → `OTA Complete! / Rebooting...`.
-4. Reboots automatically if no upload has started within **120 s** (`OTA_TIMEOUT_SECS=120`, paused while an upload is actively in progress so flashing is never interrupted).
+4. Reboots automatically if no upload has started within **180 s** (`OTA_TIMEOUT_SECS=180`, paused while an upload is actively in progress so flashing is never interrupted).
 
 ### Important Partition & Flash Limits
 - Uses `min_spiffs.csv`, giving two OTA slots (`app0` / `app1`) of **1,966,080 bytes (1,920 KB)** each.

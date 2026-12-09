@@ -10,7 +10,7 @@
   #include <WebServer.h>
   #include <Update.h>
   #ifndef OTA_TIMEOUT_SECS
-    #define OTA_TIMEOUT_SECS 120
+    #define OTA_TIMEOUT_SECS 180
   #endif
 #endif
 
