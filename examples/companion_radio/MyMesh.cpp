@@ -959,6 +959,9 @@ MyMesh::MyMesh(mesh::Radio &radio, mesh::RNG &rng, mesh::RTCClock &rtc, SimpleMe
   _prefs.rxps.enabled = 1;
   _prefs.rxps.level = 6;
   _prefs.rxps.preamble = 16;
+
+  // FEM RXPS defaults
+  // _prefs.radio_fem_rxps = 1; // Coming soon
 }
 
 void MyMesh::begin() {
@@ -2607,8 +2610,5 @@ bool MyMesh::advert() {
 // PowerSaving variant
 // To check if there is pending work
 bool MyMesh::hasPendingWork() const {
-  // PowerSaving variant
-  // For boards using HW USB CDC, skip sleep if connected to PC via USB
-  if (PowerSaving::hasUsbPendingWork()) return true;
   return _mgr->getOutboundTotal() > 0 || dirty_contacts_expiry != 0 || isTransmitting() || _prefs.getRadioPrefs()->isRxPowerSavingCalibrationActive();
 }
