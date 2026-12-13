@@ -70,6 +70,41 @@ git push origin main
 ```
 *(or go to GitHub and press the "Sync" button)*
 
+### Sync new branches from parent (B) to your fork (C)
+*(GitHub's web "Sync" button only updates existing branches and will not create new branches from `parent`.)*
+
+1. Fetch and list branches in `parent`:
+   ```powershell
+   git fetch parent --prune
+   git branch -r
+   ```
+2. Push a single new branch directly to `origin` (or check it out locally first):
+   ```powershell
+   git push origin "refs/remotes/parent/<branch-name>:refs/heads/<branch-name>"
+
+   # Or also create a local branch:
+   git checkout -b <branch-name> parent/<branch-name>
+   git push -u origin <branch-name>
+   ```
+   Example for `Dev-PS19`:
+   ```powershell
+   git fetch parent
+   git push origin refs/remotes/parent/Dev-PS19:refs/heads/Dev-PS19
+
+   # Optional: check out a local tracking branch afterward
+   git checkout -b Dev-PS19 origin/Dev-PS19
+   ```
+3. Or sync all new branches from `parent` to `origin` (skipping `main`; without `--force`, diverged branches on `origin` will not be overwritten):
+   ```powershell
+   git fetch parent --prune
+   git for-each-ref --format="%(refname:short)" refs/remotes/parent |
+     Where-Object { $_ -ne "parent/HEAD" -and $_ -ne "parent/main" } |
+     ForEach-Object {
+       $b = $_ -replace "^parent/", ""
+       git push origin "refs/remotes/parent/${b}:refs/heads/${b}"
+     }
+   ```
+
 ### To get updates directly from A
 Useful if B hasn't incorporated the latest changes from A.
 > **Caution:** Merging `upstream/main` directly instead of `parent/main` can introduce merge conflicts with `IoTThinks/MeshCore` PowerSaving changes.
