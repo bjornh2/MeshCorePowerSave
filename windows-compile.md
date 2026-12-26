@@ -1,4 +1,4 @@
-# Fix so it compile in windows in the best way, AI
+# Fix so Xiao C3/C6 compile in windows in the best way, AI
 
 Analyzed platformio.ini:L1-139
 Analyzed .gitignore:L1-19
@@ -95,3 +95,78 @@ Fixed natively on Windows inside the repo—no WSL 2, junctions, or environment 
 | Git tree | `git status` / `git diff` | Only [arch/esp32/win_long_cmd.py](file:///c:/D-disk/VSCode/MeshCorePowerSave/arch/esp32/win_long_cmd.py) added and [platformio.ini](file:///c:/D-disk/VSCode/MeshCorePowerSave/platformio.ini) modified |
 
 You can now click Build/Upload in PlatformIO on Windows as usual.
+
+# Fix for DISPLAY
+
+Analyzed platformio.ini:L120-282
+Analyzed main.cpp:L1-189
+Ran check other sensor environments in variants
+Analyzed SensorMesh.h:L1-120
+Analyzed target.h:L1-31
+Analyzed target.cpp:L1-47
+Ran find where ui_task and helpers/ui/server are defined and used
+Analyzed SensorMesh.h:L120-188
+Analyzed main.cpp:L1-80
+Ran inspect ui/server and UITask usage across examples
+Analyzed UITask.h:L1-23
+Ran search codebase for ui_task declarations and uses
+Analyzed target.h:L1-39
+Analyzed target.cpp:L1-55
+Analyzed main.cpp:L1-60
+Analyzed main.cpp:L90-140
+Analyzed main.cpp:L310-375
+Analyzing UITask.h:L1-60
+Ran check companion_radio ui-new and UITask · Exited with code 1
+Analyzed target.h:L1-29
+Analyzed target.cpp:L1-42
+Ran find all UITask.h files in repo
+Analyzed platformio.ini:L70-130
+Analyzed platformio.ini:L1-162
+Ran list src/helpers/ui and check xiao_c3 git status
+Analyzed UITask.cpp:L1-120
+Analyzed UITask.h:L1-80
+Ran check git diff in variants/xiao_c3
+Analyzed UITask.h:L80-149
+Ran check how BaseUITask and ui/server are included in platformio.ini
+Analyzed UITask.cpp:L120-159
+Analyzed BaseUITask.cpp:L1-17
+Analyzed XiaoC3Board.h:L1-84
+Used tool: exit_plan_mode
+Edited target.h
+Edited target.cpp
+Edited platformio.ini
+Ran build Xiao_C3_sensor
+
+Building `Xiao_C3_sensor` now to verify the `UITask` and `ui/server` fixes. I will then build `Xiao_C3_companion_radio_ble_sensors` to verify the shared `target.h`/`target.cpp` declaration.
+
+Checked task Build Xiao_C3_sensor
+
+`Xiao_C3_sensor` is almost done compiling (last few files of `FrameworkArduino` before linking). Waiting for the final result.
+
+Ran build Xiao_C3_companion_radio_ble_sensors
+
+`Xiao_C3_sensor` built successfully (`RAM: 15.8%`, `Flash: 90.6%`, `firmware.bin` created). Now verifying `Xiao_C3_companion_radio_ble_sensors`.
+
+Checked task Build Xiao_C3_companion_radio_ble_sensors
+
+`Xiao_C3_companion_radio_ble_sensors` is compiling cleanly (past `src/` and UI code; currently on the Adafruit sensor/display libraries). Waiting for completion.
+
+Fixed the `ui_task` error and aligned all `DISPLAY_CLASS` environments in `variants/xiao_c3` with the `src/helpers/ui/` layout in MeshCore v1.19.
+
+### Root Cause
+- `examples/simple_sensor/main.cpp` uses `ui_task` whenever `DISPLAY_CLASS` is defined, but `variants/xiao_c3/target.h` and `variants/xiao_c3/target.cpp` didn't declare or define `UITask ui_task` under `#ifdef DISPLAY_CLASS`.
+- `[env:Xiao_C3_sensor]` didn't include the server UI directory (`-I src/helpers/ui/server`, `+<helpers/ui/BaseUITask.cpp>`, `+<helpers/ui/server>`).
+- The three `Xiao_C3_companion_radio_ble_sensors*` environments still pointed at the removed `examples/companion_radio/ui-new` path instead of `src/helpers/ui/companion-new`.
+
+### Changes Made
+- [variants/xiao_c3/target.h](file:///c:/D-disk/VSCode/MeshCorePowerSave/variants/xiao_c3/target.h#L10-L29): Added `#include <UITask.h>` and `extern UITask ui_task;` under `#ifdef DISPLAY_CLASS`.
+- [variants/xiao_c3/target.cpp](file:///c:/D-disk/VSCode/MeshCorePowerSave/variants/xiao_c3/target.cpp#L27-L31): Added `UITask ui_task(&board, &display);` under `#ifdef DISPLAY_CLASS`.
+- [variants/xiao_c3/platformio.ini](file:///c:/D-disk/VSCode/MeshCorePowerSave/variants/xiao_c3/platformio.ini):
+  - In `[env:Xiao_C3_sensor]`: added `-I src/helpers/ui/server`, `+<helpers/ui/BaseUITask.cpp>`, and `+<helpers/ui/server>`.
+  - In `[env:Xiao_C3_companion_radio_ble_sensors]`, `[env:Xiao_C3_companion_radio_ble_sensors_ota]`, and `[env:Xiao_C3_companion_radio_ble_sensors_sh1106]`: updated `-I examples/companion_radio/ui-new` → `-I src/helpers/ui/companion-new` and `+<../examples/companion_radio/ui-new/*.cpp>` → `+<helpers/ui/companion-new>`.
+
+### Verification
+| Environment | Result | Usage |
+| --- | --- | --- |
+| `Xiao_C3_sensor` | **SUCCESS** (3m 18s) | RAM 15.8%, Flash 90.6%, `firmware.bin` created |
+| `Xiao_C3_companion_radio_ble_sensors` | **SUCCESS** (4m 31s) | RAM 50.7%, Flash 67.1%, `firmware.bin` created |
